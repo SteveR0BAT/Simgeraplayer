@@ -168,6 +168,7 @@ jobs:
             return { ok: true, mode: "search", candidates: [candidate] } as IdentifyResult;
           }
           '''
+          helper = helper.replace("\\\\", "\\")
           if "function identifyStatic(" not in source:
               source = source.replace("export function BackButton()", helper + "\\nexport function BackButton()", 1)
 
@@ -175,6 +176,7 @@ jobs:
               r'        const response = await fetch\("/api/identify", \{.*?        const result = \(await response\.json\(\)\) as IdentifyResult;',
               re.S,
           )
+          pattern = re.compile(pattern.pattern.replace("\\\\", "\\"), re.S)
           source, count = pattern.subn("        const result = identifyStatic(text);", source, count=1)
           if count != 1:
               raise SystemExit("Could not replace the server-side song identification request in AddSong.tsx.")
