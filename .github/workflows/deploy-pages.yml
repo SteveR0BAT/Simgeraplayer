@@ -92,6 +92,9 @@ jobs:
           done
           echo '--- App route API references ---'
           grep -RInE '(/api/|fetch\(|process\.env|DATABASE_URL)' src/app src/components src/lib 2>/dev/null | head -240 || true
+          for f in src/components/AddSong.tsx src/lib/providers/index.ts src/lib/providers/catalog.ts src/lib/providers/youtube.ts src/lib/providers/http.ts src/db/index.ts src/components/App.tsx src/lib/library/db.ts src/lib/library/songs.ts; do
+            if [ -f "$f" ]; then echo "--- $f ---"; sed -n '1,260p' "$f"; fi
+          done
 
       - name: Install dependencies
         if: steps.app.outputs.has_package == 'true'
