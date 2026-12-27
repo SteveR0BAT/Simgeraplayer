@@ -169,7 +169,7 @@ jobs:
           '''
           helper = helper.replace("\\\\", "\\")
           if "function identifyStatic(" not in source:
-              source = source.replace("export function BackButton()", helper + "\\nexport function BackButton()", 1)
+              source = source.replace("export function BackButton()", helper + chr(10) + "export function BackButton()", 1)
 
           pattern = re.compile(
               r'        const response = await fetch\("/api/identify", \{.*?        const result = \(await response\.json\(\)\) as IdentifyResult;',
@@ -194,7 +194,7 @@ jobs:
               data = json.loads(manifest.read_text(encoding="utf-8"))
               data["start_url"] = base + "/"
               data["scope"] = base + "/"
-              manifest.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+              manifest.write_text(json.dumps(data, ensure_ascii=False, indent=2) + chr(10), encoding="utf-8")
 
           # A small base-path-aware worker. The app shell is available offline
           # after the first successful visit; other content remains network-first.
