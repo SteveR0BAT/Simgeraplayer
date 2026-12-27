@@ -84,7 +84,6 @@ jobs:
           const nextConfig: NextConfig = {
             output: "export",
             basePath: "/Simgeraplayer",
-            assetPrefix: "/Simgeraplayer/",
             images: { unoptimized: true },
           };
 
