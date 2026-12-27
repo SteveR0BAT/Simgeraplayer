@@ -1,0 +1,163 @@
+name: Build and deploy Simgeraplayer
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Unpack the development ZIP and locate the app
+        id: app
+        run: |
+          python - <<'PY'
+          import os
+          import zipfile
+          from pathlib import Path
+
+          workspace = Path.cwd()
+          archives = sorted(p for p in workspace.glob("*.zip") if p.is_file())
+          if not archives:
+              raise SystemExit("No .zip archive found in the repository root.")
+
+          archive = archives[0]
+          extracted = workspace / "_extracted"
+          extracted.mkdir(exist_ok=True)
+
+          with zipfile.ZipFile(archive) as zf:
+              bad = zf.testzip()
+              if bad:
+                  raise SystemExit(f"ZIP integrity check failed at: {bad}")
+              for item in zf.infolist():
+                  target = (extracted / item.filename).resolve()
+                  if not target.is_relative_to(extracted.resolve()):
+                      raise SystemExit(f"Unsafe path in ZIP: {item.filename}")
+              zf.extractall(extracted)
+
+          print(f"Extracted: {archive.name}")
+          print("Archive file listing:")
+          for item in sorted(extracted.rglob("*")):
+              if item.is_file():
+                  print(f" - {item.relative_to(extracted)}")
+
+          packages = sorted(extracted.rglob("package.json"), key=lambda p: (len(p.relative_to(extracted).parts), str(p)))
+          html_files = sorted(extracted.rglob("index.html"), key=lambda p: (len(p.relative_to(extracted).parts), str(p)))
+
+          if packages:
+              app_dir = packages[0].parent
+              has_package = "true"
+          elif html_files:
+              app_dir = html_files[0].parent
+              has_package = "false"
+          else:
+              raise SystemExit("The ZIP contains neither package.json nor index.html; cannot identify a web app.")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"app_dir={app_dir}\n")
+              output.write(f"has_package={has_package}\n")
+          print(f"Selected app directory: {app_dir}")
+          PY
+
+      - name: Set up Node.js
+        if: steps.app.outputs.has_package == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ steps.app.outputs.app_dir }}/package-lock.json
+
+      - name: Install dependencies
+        if: steps.app.outputs.has_package == 'true'
+        working-directory: ${{ steps.app.outputs.app_dir }}
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          elif [ -f pnpm-lock.yaml ]; then
+            corepack enable
+            pnpm install --frozen-lockfile
+          elif [ -f yarn.lock ]; then
+            corepack enable
+            yarn install --immutable || yarn install --frozen-lockfile
+          else
+            npm install
+          fi
+
+      - name: Build the website
+        if: steps.app.outputs.has_package == 'true'
+        working-directory: ${{ steps.app.outputs.app_dir }}
+        run: |
+          if node -e "process.exit(require('./package.json').scripts?.build ? 0 : 1)"; then
+            if node -e "const p=require('./package.json'); process.exit(p.dependencies?.vite || p.devDependencies?.vite ? 0 : 1)"; then
+              npm run build -- --base=/${{ github.event.repository.name }}/
+            else
+              npm run build
+            fi
+          else
+            echo "No build script defined; publishing the app directory as static files."
+          fi
+
+      - name: Prepare GitHub Pages files
+        id: output
+        working-directory: ${{ steps.app.outputs.app_dir }}
+        run: |
+          set -e
+          if [ -f dist/index.html ]; then
+            SOURCE_DIR=dist
+          elif [ -f build/index.html ]; then
+            SOURCE_DIR=build
+          elif [ -f out/index.html ]; then
+            SOURCE_DIR=out
+          elif [ -f public/index.html ]; then
+            SOURCE_DIR=public
+          elif [ -f index.html ]; then
+            SOURCE_DIR=.
+          else
+            echo "Could not find a built index.html. Expected dist/, build/, out/, public/, or the app root."
+            find . -maxdepth 3 -type f | sort | head -200
+            exit 1
+          fi
+
+          mkdir -p "$GITHUB_WORKSPACE/_site"
+          cp -a "$SOURCE_DIR"/. "$GITHUB_WORKSPACE/_site"/
+          touch "$GITHUB_WORKSPACE/_site/.nojekyll"
+          if [ ! -f "$GITHUB_WORKSPACE/_site/404.html" ] && [ -f "$GITHUB_WORKSPACE/_site/index.html" ]; then
+            cp "$GITHUB_WORKSPACE/_site/index.html" "$GITHUB_WORKSPACE/_site/404.html"
+          fi
+          echo "Published from: $SOURCE_DIR"
+          echo "Files prepared:"
+          find "$GITHUB_WORKSPACE/_site" -maxdepth 3 -type f | sort | head -200
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
