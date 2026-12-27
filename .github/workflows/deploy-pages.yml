@@ -60,12 +60,29 @@ jobs:
                   print(item.relative_to(app_dir))
           PY
 
-      - name: Upload extracted app source for feature work
-        uses: actions/upload-artifact@v4
-        with:
-          name: simgeraplayer-source-inspection
-          path: ${{ steps.app.outputs.app_dir }}
-          retention-days: 1
+      - name: Apply and validate Simgeraplayer 1.1 source updates
+        working-directory: ${{ steps.app.outputs.app_dir }}
+        run: |
+          set -euo pipefail
+          base64 --decode "$GITHUB_WORKSPACE/simgeraplayer-1.1-overrides.zip.b64" > "$RUNNER_TEMP/simgeraplayer-1.1-overrides.zip"
+          python - <<'PY'
+          import os
+          import zipfile
+          from pathlib import Path
+
+          root = Path.cwd().resolve()
+          archive = Path(os.environ["RUNNER_TEMP"]) / "simgeraplayer-1.1-overrides.zip"
+          with zipfile.ZipFile(archive) as zf:
+              bad = zf.testzip()
+              if bad:
+                  raise SystemExit(f"Simgeraplayer 1.1 source archive failed integrity check: {bad}")
+              for item in zf.infolist():
+                  target = (root / item.filename).resolve()
+                  if not target.is_relative_to(root):
+                      raise SystemExit(f"Unsafe path in source overlay: {item.filename}")
+              zf.extractall(root)
+          print("Applied Simgeraplayer 1.1 source overlay.")
+          PY
 
       - name: Adapt app for static GitHub Pages hosting
         working-directory: ${{ steps.app.outputs.app_dir }}
@@ -96,97 +113,6 @@ jobs:
 
           export default nextConfig;
           ''', encoding="utf-8")
-
-          # Replace the server-only identify endpoint with a static-host fallback:
-          # pasted URLs are kept as playable links, and typed titles open a YouTube
-          # search link. Song names can be edited before saving in the app.
-          add_song = root / "src/components/AddSong.tsx"
-          source = add_song.read_text(encoding="utf-8")
-          helper = r'''
-          function identifyStatic(input: string): IdentifyResult {
-            const value = input.trim();
-            if (!value) return { ok: false, error: "invalid" } as IdentifyResult;
-
-            const match = value.match(/(https?:\\/\\/[^\\s"<>]+|spotify:track:[A-Za-z0-9]+)/i);
-            if (match) {
-              let url: URL;
-              try {
-                url = new URL(match[0].startsWith("spotify:track:")
-                  ? `https://open.spotify.com/track/${match[0].split(":")[2]}`
-                  : match[0].replace(/[).,!]+$/, ""));
-              } catch {
-                return { ok: false, error: "invalid" } as IdentifyResult;
-              }
-
-              const host = url.hostname.toLowerCase().replace(/^www\\./, "");
-              let provider: Source["provider"] = "other";
-              let platform: Candidate["platform"] = "other";
-              let videoId: string | undefined;
-
-              if (host === "youtube.com" || host === "m.youtube.com" || host === "music.youtube.com" || host === "youtu.be") {
-                provider = "youtube";
-                platform = "youtube";
-                videoId = url.searchParams.get("v") ?? url.pathname.match(/^\\/(?:shorts|embed|live)\\/([^/?]+)/)?.[1];
-                if (host === "youtu.be") videoId = url.pathname.split("/").filter(Boolean)[0];
-                if (videoId) url = new URL(`https://www.youtube.com/watch?v=${videoId}`);
-              } else if (host === "open.spotify.com" || host === "spotify.com") {
-                provider = "spotify";
-                platform = "spotify";
-              } else if (host === "music.apple.com" || host === "itunes.apple.com") {
-                provider = "apple";
-                platform = "apple";
-              } else if (host === "soundcloud.com") {
-                provider = "soundcloud";
-                platform = "soundcloud";
-              } else if (host === "deezer.com" || host === "www.deezer.com") {
-                provider = "deezer";
-                platform = "deezer";
-              }
-
-              const tail = decodeURIComponent(url.pathname.split("/").filter(Boolean).at(-1) ?? "");
-              const readable = tail.replace(/[-_]+/g, " ").replace(/\\.(mp3|m4a|wav)$/i, "").replace(/^\\d+$/, "");
-              const title = readable && readable.length > 2 ? readable : "Shared song link";
-              const source: Source = {
-                provider,
-                url: url.toString(),
-                kind: "original",
-                ...(videoId ? { videoId } : {}),
-              };
-              const candidate = {
-                title,
-                artist: "",
-                platform,
-                originalUrl: url.toString(),
-                sources: [source],
-                ...(videoId ? { artworkUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` } : {}),
-              } as Candidate;
-              return { ok: true, mode: "link", candidates: [candidate] } as IdentifyResult;
-            }
-
-            const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(value)}`;
-            const candidate = {
-              title: value,
-              artist: "",
-              platform: "youtube",
-              originalUrl: searchUrl,
-              sources: [{ provider: "youtube", url: searchUrl, kind: "original" }],
-            } as Candidate;
-            return { ok: true, mode: "search", candidates: [candidate] } as IdentifyResult;
-          }
-          '''
-          helper = helper.replace("\\\\", "\\")
-          if "function identifyStatic(" not in source:
-              source = source.replace("export function BackButton()", helper + chr(10) + "export function BackButton()", 1)
-
-          pattern = re.compile(
-              r'        const response = await fetch\("/api/identify", \{.*?        const result = \(await response\.json\(\)\) as IdentifyResult;',
-              re.S,
-          )
-          pattern = re.compile(pattern.pattern.replace("\\\\", "\\"), re.S)
-          source, count = pattern.subn("        const result = identifyStatic(text);", source, count=1)
-          if count != 1:
-              raise SystemExit("Could not replace the server-side song identification request in AddSong.tsx.")
-          add_song.write_text(source, encoding="utf-8")
 
           # App shell links must include the repository path rather than domain root.
           app_file = root / "src/components/App.tsx"
@@ -288,7 +214,7 @@ jobs:
           ''', encoding="utf-8")
 
           print("Configured Next.js static export and adapted app URLs.")
-          print("Removed server-only API routes and added the static-host song-link fallback.")
+          print("Removed server-only API routes; client-side provider metadata enrichment is enabled.")
           PY
 
       - name: Set up Node.js
