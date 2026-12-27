@@ -77,8 +77,21 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: ${{ steps.app.outputs.app_dir }}/package-lock.json
+
+      - name: Inspect Next.js configuration and runtime requirements
+        if: steps.app.outputs.has_package == 'true'
+        working-directory: ${{ steps.app.outputs.app_dir }}
+        run: |
+          echo '--- package.json ---'
+          cat package.json
+          echo '--- next.config.ts ---'
+          if [ -f next.config.ts ]; then cat next.config.ts; fi
+          echo '--- API route handlers ---'
+          for f in src/app/api/*/route.ts; do
+            [ -f "$f" ] && { echo "--- $f ---"; sed -n '1,240p' "$f"; }
+          done
+          echo '--- App route API references ---'
+          grep -RInE '(/api/|fetch\(|process\.env|DATABASE_URL)' src/app src/components src/lib 2>/dev/null | head -240 || true
 
       - name: Install dependencies
         if: steps.app.outputs.has_package == 'true'
