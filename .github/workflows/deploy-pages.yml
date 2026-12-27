@@ -188,13 +188,72 @@ jobs:
           app_source = app_source.replace('history.replaceState({ view: HOME, depth: 0 }, "", "/")', 'history.replaceState({ view: HOME, depth: 0 }, "", "/Simgeraplayer/")')
           app_file.write_text(app_source, encoding="utf-8")
 
-          # Keep the installable web-app manifest scoped to this Pages project.
+          # Make the PWA manifest and all its routes relative to the GitHub Pages project path.
           manifest = root / "public/manifest.webmanifest"
           if manifest.exists():
               data = json.loads(manifest.read_text(encoding="utf-8"))
+              data["id"] = base + "/"
+              data["name"] = "Simgeraplayer"
+              data["short_name"] = "Simgera"
               data["start_url"] = base + "/"
               data["scope"] = base + "/"
+              data["display"] = "standalone"
+              data["icons"] = [
+                  {"src": base + "/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+                  {"src": base + "/icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
+                  {"src": base + "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+              ]
+              if isinstance(data.get("share_target"), dict):
+                  data["share_target"]["action"] = base + "/"
+                  data["share_target"]["method"] = "GET"
+                  data["share_target"]["params"] = {"title": "title", "text": "text", "url": "url"}
+              for shortcut in data.get("shortcuts", []):
+                  if isinstance(shortcut, dict) and isinstance(shortcut.get("url"), str):
+                      path = shortcut["url"].lstrip("/")
+                      shortcut["url"] = base + "/" + path
               manifest.write_text(json.dumps(data, ensure_ascii=False, indent=2) + chr(10), encoding="utf-8")
+
+          # Generate proper 192px and 512px PNG install icons without extra packages.
+          # They use the app's teal/ivory palette and keep the mark inside the maskable safe zone.
+          import struct
+          import zlib
+          def make_icon(path, size, maskable=False):
+              scale = size / 512
+              bg = (11, 93, 82)
+              ivory = (244, 242, 236)
+              ink = (11, 93, 82)
+              pixels = bytearray()
+              def inside_circle(x, y, cx, cy, radius):
+                  return (x - cx) ** 2 + (y - cy) ** 2 <= radius ** 2
+              def inside_ellipse(x, y, cx, cy, rx, ry):
+                  return ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1
+              for y in range(size):
+                  pixels.append(0)
+                  for x in range(size):
+                      X, Y = x / scale, y / scale
+                      color = bg
+                      if not maskable and inside_circle(X, Y, 256, 256, 198):
+                          color = ivory
+                      # A simple, bold musical-note mark.
+                      if 286 <= X <= 322 and 122 <= Y <= 348:
+                          color = ink if not maskable else ivory
+                      if 316 <= X <= 392 and 122 <= Y <= 206 and (Y >= 122 + (X - 316) * 0.55) and (Y <= 206 - (X - 316) * 0.12):
+                          color = ink if not maskable else ivory
+                      if inside_ellipse(X, Y, 258, 354, 67, 48):
+                          color = ink if not maskable else ivory
+                      pixels.extend(color)
+              def chunk(kind, body):
+                  return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xffffffff)
+              raw = b"\x89PNG\r\n\x1a\n"
+              raw += chunk(b"IHDR", struct.pack(">2I5B", size, size, 8, 2, 0, 0, 0))
+              compressor = zlib.compressobj(9)
+              compressed = compressor.compress(bytes(pixels)) + compressor.flush()
+              raw += chunk(b"IDAT", compressed) + chunk(b"IEND", b"")
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_bytes(raw)
+          make_icon(root / "public/icons/icon-192.png", 192)
+          make_icon(root / "public/icons/icon-512.png", 512)
+          make_icon(root / "public/icons/maskable-512.png", 512, maskable=True)
 
           # A small base-path-aware worker. The app shell is available offline
           # after the first successful visit; other content remains network-first.
@@ -249,6 +308,27 @@ jobs:
             find . -maxdepth 3 -type f | sort | head -200
             exit 1
           fi
+          # Next.js metadata emits root-absolute public URLs. Rewrite these
+          # generated references to the repository subpath before publishing.
+          python - <<'PY'
+          from pathlib import Path
+          root = Path("out")
+          replacements = {
+              'href="/manifest.webmanifest"': 'href="/Simgeraplayer/manifest.webmanifest"',
+              'href="/icons/icon-192.png"': 'href="/Simgeraplayer/icons/icon-192.png"',
+              'href="/icons/icon-512.png"': 'href="/Simgeraplayer/icons/icon-512.png"',
+              'href="/icons/maskable-512.png"': 'href="/Simgeraplayer/icons/maskable-512.png"',
+          }
+          for html in root.rglob("*.html"):
+              content = html.read_text(encoding="utf-8")
+              for before, after in replacements.items():
+                  content = content.replace(before, after)
+              html.write_text(content, encoding="utf-8")
+          page = (root / "index.html").read_text(encoding="utf-8")
+          if 'href="/Simgeraplayer/manifest.webmanifest"' not in page:
+              raise SystemExit("The app HTML does not reference the project-scoped web manifest.")
+          PY
+
           mkdir -p "$GITHUB_WORKSPACE/_site"
           cp -a out/. "$GITHUB_WORKSPACE/_site/"
           touch "$GITHUB_WORKSPACE/_site/.nojekyll"
