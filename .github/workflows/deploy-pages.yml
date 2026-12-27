@@ -33,7 +33,6 @@ jobs:
           archives = sorted(p for p in workspace.glob("*.zip") if p.is_file())
           if not archives:
               raise SystemExit("No .zip archive found in the repository root.")
-
           archive = archives[0]
           extracted = workspace / "_extracted"
           extracted.mkdir(exist_ok=True)
@@ -42,123 +41,218 @@ jobs:
               bad = zf.testzip()
               if bad:
                   raise SystemExit(f"ZIP integrity check failed at: {bad}")
+              root = extracted.resolve()
               for item in zf.infolist():
                   target = (extracted / item.filename).resolve()
-                  if not target.is_relative_to(extracted.resolve()):
+                  if not target.is_relative_to(root):
                       raise SystemExit(f"Unsafe path in ZIP: {item.filename}")
               zf.extractall(extracted)
 
-          print(f"Extracted: {archive.name}")
-          print("Archive file listing:")
-          for item in sorted(extracted.rglob("*")):
-              if item.is_file():
-                  print(f" - {item.relative_to(extracted)}")
-
           packages = sorted(extracted.rglob("package.json"), key=lambda p: (len(p.relative_to(extracted).parts), str(p)))
-          html_files = sorted(extracted.rglob("index.html"), key=lambda p: (len(p.relative_to(extracted).parts), str(p)))
-
-          if packages:
-              app_dir = packages[0].parent
-              has_package = "true"
-          elif html_files:
-              app_dir = html_files[0].parent
-              has_package = "false"
-          else:
-              raise SystemExit("The ZIP contains neither package.json nor index.html; cannot identify a web app.")
-
+          if not packages:
+              raise SystemExit("The ZIP does not contain package.json.")
+          app_dir = packages[0].parent
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               output.write(f"app_dir={app_dir}\n")
-              output.write(f"has_package={has_package}\n")
-          print(f"Selected app directory: {app_dir}")
+          print(f"Extracted {archive.name} into {app_dir}")
+          for item in sorted(app_dir.rglob("*")):
+              if item.is_file():
+                  print(item.relative_to(app_dir))
+          PY
+
+      - name: Adapt app for static GitHub Pages hosting
+        working-directory: ${{ steps.app.outputs.app_dir }}
+        run: |
+          python - <<'PY'
+          import json
+          import re
+          import shutil
+          from pathlib import Path
+
+          root = Path.cwd()
+          base = "/Simgeraplayer"
+
+          # GitHub Pages serves static files only; Next.js server route handlers
+          # cannot be deployed here. The music collection itself uses IndexedDB.
+          api_dir = root / "src/app/api"
+          if api_dir.exists():
+              shutil.rmtree(api_dir)
+
+          config = root / "next.config.ts"
+          config.write_text('''import type { NextConfig } from "next";
+
+          const nextConfig: NextConfig = {
+            output: "export",
+            basePath: "/Simgeraplayer",
+            assetPrefix: "/Simgeraplayer/",
+            images: { unoptimized: true },
+          };
+
+          export default nextConfig;
+          ''', encoding="utf-8")
+
+          # Replace the server-only identify endpoint with a static-host fallback:
+          # pasted URLs are kept as playable links, and typed titles open a YouTube
+          # search link. Song names can be edited before saving in the app.
+          add_song = root / "src/components/AddSong.tsx"
+          source = add_song.read_text(encoding="utf-8")
+          helper = r'''
+          function identifyStatic(input: string): IdentifyResult {
+            const value = input.trim();
+            if (!value) return { ok: false, error: "invalid" } as IdentifyResult;
+
+            const match = value.match(/(https?:\\/\\/[^\\s"<>]+|spotify:track:[A-Za-z0-9]+)/i);
+            if (match) {
+              let url: URL;
+              try {
+                url = new URL(match[0].startsWith("spotify:track:")
+                  ? `https://open.spotify.com/track/${match[0].split(":")[2]}`
+                  : match[0].replace(/[).,!]+$/, ""));
+              } catch {
+                return { ok: false, error: "invalid" } as IdentifyResult;
+              }
+
+              const host = url.hostname.toLowerCase().replace(/^www\\./, "");
+              let provider: Source["provider"] = "other";
+              let platform: Candidate["platform"] = "other";
+              let videoId: string | undefined;
+
+              if (host === "youtube.com" || host === "m.youtube.com" || host === "music.youtube.com" || host === "youtu.be") {
+                provider = "youtube";
+                platform = "youtube";
+                videoId = url.searchParams.get("v") ?? url.pathname.match(/^\\/(?:shorts|embed|live)\\/([^/?]+)/)?.[1];
+                if (host === "youtu.be") videoId = url.pathname.split("/").filter(Boolean)[0];
+                if (videoId) url = new URL(`https://www.youtube.com/watch?v=${videoId}`);
+              } else if (host === "open.spotify.com" || host === "spotify.com") {
+                provider = "spotify";
+                platform = "spotify";
+              } else if (host === "music.apple.com" || host === "itunes.apple.com") {
+                provider = "apple";
+                platform = "apple";
+              } else if (host === "soundcloud.com") {
+                provider = "soundcloud";
+                platform = "soundcloud";
+              } else if (host === "deezer.com" || host === "www.deezer.com") {
+                provider = "deezer";
+                platform = "deezer";
+              }
+
+              const tail = decodeURIComponent(url.pathname.split("/").filter(Boolean).at(-1) ?? "");
+              const readable = tail.replace(/[-_]+/g, " ").replace(/\\.(mp3|m4a|wav)$/i, "").replace(/^\\d+$/, "");
+              const title = readable && readable.length > 2 ? readable : "Shared song link";
+              const source: Source = {
+                provider,
+                url: url.toString(),
+                kind: "original",
+                ...(videoId ? { videoId } : {}),
+              };
+              const candidate = {
+                title,
+                artist: "",
+                platform,
+                originalUrl: url.toString(),
+                sources: [source],
+                ...(videoId ? { artworkUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` } : {}),
+              } as Candidate;
+              return { ok: true, mode: "link", candidates: [candidate] } as IdentifyResult;
+            }
+
+            const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(value)}`;
+            const candidate = {
+              title: value,
+              artist: "",
+              platform: "youtube",
+              originalUrl: searchUrl,
+              sources: [{ provider: "youtube", url: searchUrl, kind: "original" }],
+            } as Candidate;
+            return { ok: true, mode: "search", candidates: [candidate] } as IdentifyResult;
+          }
+          '''
+          if "function identifyStatic(" not in source:
+              source = source.replace("export function BackButton()", helper + "\\nexport function BackButton()", 1)
+
+          pattern = re.compile(
+              r'        const response = await fetch\("/api/identify", \{.*?        const result = \(await response\.json\(\)\) as IdentifyResult;',
+              re.S,
+          )
+          source, count = pattern.subn("        const result = identifyStatic(text);", source, count=1)
+          if count != 1:
+              raise SystemExit("Could not replace the server-side song identification request in AddSong.tsx.")
+          add_song.write_text(source, encoding="utf-8")
+
+          # App shell links must include the repository path rather than domain root.
+          app_file = root / "src/components/App.tsx"
+          app_source = app_file.read_text(encoding="utf-8")
+          app_source = app_source.replace('navigator.serviceWorker.register("/sw.js")', 'navigator.serviceWorker.register("/Simgeraplayer/sw.js")')
+          app_source = app_source.replace('history.replaceState({ view: HOME, depth: 0 }, "", "/")', 'history.replaceState({ view: HOME, depth: 0 }, "", "/Simgeraplayer/")')
+          app_file.write_text(app_source, encoding="utf-8")
+
+          # Keep the installable web-app manifest scoped to this Pages project.
+          manifest = root / "public/manifest.webmanifest"
+          if manifest.exists():
+              data = json.loads(manifest.read_text(encoding="utf-8"))
+              data["start_url"] = base + "/"
+              data["scope"] = base + "/"
+              manifest.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+
+          # A small base-path-aware worker. The app shell is available offline
+          # after the first successful visit; other content remains network-first.
+          worker = root / "public/sw.js"
+          if worker.exists():
+              worker.write_text('''const ROOT = "/Simgeraplayer/";
+          const CACHE = "simgeraplayer-pages-v1";
+          self.addEventListener("install", event => {
+            event.waitUntil(caches.open(CACHE).then(cache => cache.add(ROOT)));
+            self.skipWaiting();
+          });
+          self.addEventListener("activate", event => {
+            event.waitUntil(
+              caches.keys().then(keys => Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim())
+            );
+          });
+          self.addEventListener("fetch", event => {
+            const request = event.request;
+            const url = new URL(request.url);
+            if (request.method !== "GET" || url.origin !== self.location.origin || !url.pathname.startsWith(ROOT)) return;
+            if (request.mode === "navigate") {
+              event.respondWith(fetch(request).catch(async () => (await caches.match(ROOT)) || Response.error()));
+            }
+          });
+          ''', encoding="utf-8")
+
+          print("Configured Next.js static export and adapted app URLs.")
+          print("Removed server-only API routes and added the static-host song-link fallback.")
           PY
 
       - name: Set up Node.js
-        if: steps.app.outputs.has_package == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Inspect Next.js configuration and runtime requirements
-        if: steps.app.outputs.has_package == 'true'
-        working-directory: ${{ steps.app.outputs.app_dir }}
-        run: |
-          echo '--- package.json ---'
-          cat package.json
-          echo '--- next.config.ts ---'
-          if [ -f next.config.ts ]; then cat next.config.ts; fi
-          echo '--- API route handlers ---'
-          for f in src/app/api/*/route.ts; do
-            [ -f "$f" ] && { echo "--- $f ---"; sed -n '1,240p' "$f"; }
-          done
-          echo '--- App route API references ---'
-          grep -RInE '(/api/|fetch\(|process\.env|DATABASE_URL)' src/app src/components src/lib 2>/dev/null | head -240 || true
-          for f in src/components/AddSong.tsx src/lib/providers/index.ts src/lib/providers/catalog.ts src/lib/providers/youtube.ts src/lib/providers/http.ts src/db/index.ts src/components/App.tsx src/lib/library/db.ts src/lib/library/songs.ts; do
-            if [ -f "$f" ]; then echo "--- $f ---"; sed -n '1,260p' "$f"; fi
-          for f in src/app/layout.tsx src/lib/types.ts public/manifest.webmanifest public/sw.js; do
-            if [ -f "$f" ]; then echo "--- $f ---"; sed -n '1,260p' "$f"; fi
-          done
-          echo '--- AddSong component tail ---'
-          tail -100 src/components/AddSong.tsx
-
       - name: Install dependencies
-        if: steps.app.outputs.has_package == 'true'
         working-directory: ${{ steps.app.outputs.app_dir }}
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          elif [ -f pnpm-lock.yaml ]; then
-            corepack enable
-            pnpm install --frozen-lockfile
-          elif [ -f yarn.lock ]; then
-            corepack enable
-            yarn install --immutable || yarn install --frozen-lockfile
-          else
-            npm install
-          fi
+        run: npm install
 
-      - name: Build the website
-        if: steps.app.outputs.has_package == 'true'
+      - name: Build static website
         working-directory: ${{ steps.app.outputs.app_dir }}
-        run: |
-          if node -e "process.exit(require('./package.json').scripts?.build ? 0 : 1)"; then
-            if node -e "const p=require('./package.json'); process.exit(p.dependencies?.vite || p.devDependencies?.vite ? 0 : 1)"; then
-              npm run build -- --base=/${{ github.event.repository.name }}/
-            else
-              npm run build
-            fi
-          else
-            echo "No build script defined; publishing the app directory as static files."
-          fi
+        env:
+          NEXT_TELEMETRY_DISABLED: 1
+        run: npm run build
 
       - name: Prepare GitHub Pages files
-        id: output
         working-directory: ${{ steps.app.outputs.app_dir }}
         run: |
           set -e
-          if [ -f dist/index.html ]; then
-            SOURCE_DIR=dist
-          elif [ -f build/index.html ]; then
-            SOURCE_DIR=build
-          elif [ -f out/index.html ]; then
-            SOURCE_DIR=out
-          elif [ -f public/index.html ]; then
-            SOURCE_DIR=public
-          elif [ -f index.html ]; then
-            SOURCE_DIR=.
-          else
-            echo "Could not find a built index.html. Expected dist/, build/, out/, public/, or the app root."
+          if [ ! -f out/index.html ]; then
+            echo "Next.js static export did not produce out/index.html."
             find . -maxdepth 3 -type f | sort | head -200
             exit 1
           fi
-
           mkdir -p "$GITHUB_WORKSPACE/_site"
-          cp -a "$SOURCE_DIR"/. "$GITHUB_WORKSPACE/_site"/
+          cp -a out/. "$GITHUB_WORKSPACE/_site/"
           touch "$GITHUB_WORKSPACE/_site/.nojekyll"
-          if [ ! -f "$GITHUB_WORKSPACE/_site/404.html" ] && [ -f "$GITHUB_WORKSPACE/_site/index.html" ]; then
-            cp "$GITHUB_WORKSPACE/_site/index.html" "$GITHUB_WORKSPACE/_site/404.html"
-          fi
-          echo "Published from: $SOURCE_DIR"
-          echo "Files prepared:"
+          cp "$GITHUB_WORKSPACE/_site/index.html" "$GITHUB_WORKSPACE/_site/404.html"
+          echo "Static site prepared:"
           find "$GITHUB_WORKSPACE/_site" -maxdepth 3 -type f | sort | head -200
 
       - name: Configure GitHub Pages
