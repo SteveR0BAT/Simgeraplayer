@@ -60,6 +60,13 @@ jobs:
                   print(item.relative_to(app_dir))
           PY
 
+      - name: Upload extracted app source for feature work
+        uses: actions/upload-artifact@v4
+        with:
+          name: simgeraplayer-source-inspection
+          path: ${{ steps.app.outputs.app_dir }}
+          retention-days: 1
+
       - name: Adapt app for static GitHub Pages hosting
         working-directory: ${{ steps.app.outputs.app_dir }}
         run: |
