@@ -254,21 +254,52 @@ jobs:
           # generated references to the repository subpath before publishing.
           python - <<'PY'
           from pathlib import Path
+          import re
+
           root = Path("out")
           replacements = {
               'href="/manifest.webmanifest"': 'href="/Simgeraplayer/manifest.webmanifest"',
               'href="/icons/icon-192.png"': 'href="/Simgeraplayer/icons/icon-192.png"',
               'href="/icons/icon-512.png"': 'href="/Simgeraplayer/icons/icon-512.png"',
               'href="/icons/maskable-512.png"': 'href="/Simgeraplayer/icons/maskable-512.png"',
+              'src="/icons/icon-192.png"': 'src="/Simgeraplayer/icons/icon-192.png"',
+              'src="/icons/icon-512.png"': 'src="/Simgeraplayer/icons/icon-512.png"',
           }
+
+          link_re = re.compile(r'<link\\b[^>]*>', re.I)
+          head_re = re.compile(r'<head\\b[^>]*>.*?</head>', re.I | re.S)
+
+          def dedupe_head(match):
+              seen = set()
+              def dedupe_link(link_match):
+                  tag = link_match.group(0)
+                  rel = re.search(r'\\brel=["\\']([^"\\']+)["\\']', tag, re.I)
+                  href = re.search(r'\\bhref=["\\']([^"\\']+)["\\']', tag, re.I)
+                  sizes = re.search(r'\\bsizes=["\\']([^"\\']+)["\\']', tag, re.I)
+                  if not rel or not href:
+                      return tag
+                  rel_value = " ".join(sorted(rel.group(1).lower().split()))
+                  if rel_value not in {"manifest", "icon", "shortcut icon", "apple-touch-icon"}:
+                      return tag
+                  key = (rel_value, href.group(1), sizes.group(1).lower() if sizes else "")
+                  if key in seen:
+                      return ""
+                  seen.add(key)
+                  return tag
+              return link_re.sub(dedupe_link, match.group(0))
+
           for html in root.rglob("*.html"):
               content = html.read_text(encoding="utf-8")
               for before, after in replacements.items():
                   content = content.replace(before, after)
+              content = head_re.sub(dedupe_head, content)
               html.write_text(content, encoding="utf-8")
+
           page = (root / "index.html").read_text(encoding="utf-8")
           if 'href="/Simgeraplayer/manifest.webmanifest"' not in page:
               raise SystemExit("The app HTML does not reference the project-scoped web manifest.")
+          if 'src="/icons/icon-192.png"' in page or 'href="/icons/icon-192.png"' in page:
+              raise SystemExit("A root-relative icon path remains in the exported app HTML.")
           PY
 
           mkdir -p "$GITHUB_WORKSPACE/_site"
