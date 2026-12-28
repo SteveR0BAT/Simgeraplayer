@@ -86,12 +86,13 @@ jobs:
           print("Applied Simgeraplayer 1.1 source overlay.")
           PY
 
-      - name: Export extracted source for the 1.1.1 maintenance patch
-        uses: actions/upload-artifact@v4
-        with:
-          name: simgeraplayer-source-1.1.1
-          path: ${{ steps.app.outputs.app_dir }}
-          retention-days: 1
+      - name: Apply Simgeraplayer 1.1.1 maintenance patch
+        working-directory: ${{ steps.app.outputs.app_dir }}
+        run: |
+          set -euo pipefail
+          base64 --decode "$GITHUB_WORKSPACE/simgeraplayer-1.1.1.patch.gz.b64" | gzip --decompress > "$RUNNER_TEMP/simgeraplayer-1.1.1.patch"
+          patch --batch --forward -p1 < "$RUNNER_TEMP/simgeraplayer-1.1.1.patch"
+          echo "Applied Simgeraplayer 1.1.1 source changes."
 
       - name: Adapt app for static GitHub Pages hosting
         working-directory: ${{ steps.app.outputs.app_dir }}
