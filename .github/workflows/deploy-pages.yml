@@ -102,13 +102,13 @@ jobs:
           patch --batch --forward -p1 < "$RUNNER_TEMP/simgeraplayer-1.2.patch"
           echo "Applied Simgeraplayer 1.2 local archive and interface changes."
 
-      - name: Capture Simgeraplayer source for the 1.2.1 update
-        uses: actions/upload-artifact@v4
-        with:
-          name: simgeraplayer-1.2.1-source
-          path: ${{ steps.app.outputs.app_dir }}
-          if-no-files-found: error
-          retention-days: 1
+      - name: Apply Simgeraplayer 1.2.1 mobile and M4A patch
+        working-directory: ${{ steps.app.outputs.app_dir }}
+        run: |
+          set -euo pipefail
+          base64 --decode "$GITHUB_WORKSPACE/simgeraplayer-1.2.1.patch.gz.b64" | gzip --decompress > "$RUNNER_TEMP/simgeraplayer-1.2.1.patch"
+          patch --batch --forward -p1 < "$RUNNER_TEMP/simgeraplayer-1.2.1.patch"
+          echo "Applied Simgeraplayer 1.2.1 glass mobile UI and M4A changes."
 
       - name: Install image conversion dependency
         run: python -m pip install --quiet Pillow
@@ -193,7 +193,7 @@ jobs:
           worker = root / "public/sw.js"
           if worker.exists():
               worker.write_text('''const ROOT = "/Simgeraplayer/";
-          const CACHE = "simgeraplayer-pages-v2";
+          const CACHE = "simgeraplayer-pages-v3";
           self.addEventListener("install", event => {
             event.waitUntil(caches.open(CACHE).then(cache => cache.add(ROOT)));
             self.skipWaiting();
