@@ -266,16 +266,16 @@ jobs:
               'src="/icons/icon-512.png"': 'src="/Simgeraplayer/icons/icon-512.png"',
           }
 
-          link_re = re.compile(r'<link\\b[^>]*>', re.I)
-          head_re = re.compile(r'<head\\b[^>]*>.*?</head>', re.I | re.S)
+          link_re = re.compile(r'<link\b[^>]*>', re.I)
+          head_re = re.compile(r'<head\b[^>]*>.*?</head>', re.I | re.S)
 
           def dedupe_head(match):
               seen = set()
               def dedupe_link(link_match):
                   tag = link_match.group(0)
-                  rel = re.search(r'\\brel=["\\']([^"\\']+)["\\']', tag, re.I)
-                  href = re.search(r'\\bhref=["\\']([^"\\']+)["\\']', tag, re.I)
-                  sizes = re.search(r'\\bsizes=["\\']([^"\\']+)["\\']', tag, re.I)
+                  rel = re.search(r'\brel=["\']([^"\']+)["\']', tag, re.I)
+                  href = re.search(r'\bhref=["\']([^"\']+)["\']', tag, re.I)
+                  sizes = re.search(r'\bsizes=["\']([^"\']+)["\']', tag, re.I)
                   if not rel or not href:
                       return tag
                   rel_value = " ".join(sorted(rel.group(1).lower().split()))
