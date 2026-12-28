@@ -102,6 +102,14 @@ jobs:
           patch --batch --forward -p1 < "$RUNNER_TEMP/simgeraplayer-1.2.patch"
           echo "Applied Simgeraplayer 1.2 local archive and interface changes."
 
+      - name: Capture Simgeraplayer source for the 1.2.1 update
+        uses: actions/upload-artifact@v4
+        with:
+          name: simgeraplayer-1.2.1-source
+          path: ${{ steps.app.outputs.app_dir }}
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Install image conversion dependency
         run: python -m pip install --quiet Pillow
 
