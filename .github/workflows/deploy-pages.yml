@@ -94,13 +94,8 @@ jobs:
           patch --batch --forward -p1 < "$RUNNER_TEMP/simgeraplayer-1.1.1.patch"
           echo "Applied Simgeraplayer 1.1.1 source changes."
 
-      - name: Capture extracted source for the 1.2 maintenance build
-        uses: actions/upload-artifact@v4
-        with:
-          name: simgeraplayer-1.1.1-source-inspection
-          path: ${{ steps.app.outputs.app_dir }}
-          if-no-files-found: error
-          retention-days: 1
+      - name: Install image conversion dependency
+        run: python -m pip install --quiet Pillow
 
       - name: Adapt app for static GitHub Pages hosting
         working-directory: ${{ steps.app.outputs.app_dir }}
@@ -164,54 +159,23 @@ jobs:
                       shortcut["url"] = base + "/" + path
               manifest.write_text(json.dumps(data, ensure_ascii=False, indent=2) + chr(10), encoding="utf-8")
 
-          # Generate proper 192px and 512px PNG install icons without extra packages.
-          # They use the app's teal/ivory palette and keep the mark inside the maskable safe zone.
-          import struct
-          import zlib
-          def make_icon(path, size, maskable=False):
-              scale = size / 512
-              bg = (11, 93, 82)
-              ivory = (244, 242, 236)
-              ink = (11, 93, 82)
-              pixels = bytearray()
-              def inside_circle(x, y, cx, cy, radius):
-                  return (x - cx) ** 2 + (y - cy) ** 2 <= radius ** 2
-              def inside_ellipse(x, y, cx, cy, rx, ry):
-                  return ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1
-              for y in range(size):
-                  pixels.append(0)
-                  for x in range(size):
-                      X, Y = x / scale, y / scale
-                      color = bg
-                      if not maskable and inside_circle(X, Y, 256, 256, 198):
-                          color = ivory
-                      # A simple, bold musical-note mark.
-                      if 286 <= X <= 322 and 122 <= Y <= 348:
-                          color = ink if not maskable else ivory
-                      if 316 <= X <= 392 and 122 <= Y <= 206 and (Y >= 122 + (X - 316) * 0.55) and (Y <= 206 - (X - 316) * 0.12):
-                          color = ink if not maskable else ivory
-                      if inside_ellipse(X, Y, 258, 354, 67, 48):
-                          color = ink if not maskable else ivory
-                      pixels.extend(color)
-              def chunk(kind, body):
-                  return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xffffffff)
-              raw = b"\x89PNG\r\n\x1a\n"
-              raw += chunk(b"IHDR", struct.pack(">2I5B", size, size, 8, 2, 0, 0, 0))
-              compressor = zlib.compressobj(9)
-              compressed = compressor.compress(bytes(pixels)) + compressor.flush()
-              raw += chunk(b"IDAT", compressed) + chunk(b"IEND", b"")
-              path.parent.mkdir(parents=True, exist_ok=True)
-              path.write_bytes(raw)
-          make_icon(root / "public/icons/icon-192.png", 192)
-          make_icon(root / "public/icons/icon-512.png", 512)
-          make_icon(root / "public/icons/maskable-512.png", 512, maskable=True)
+          # Generate PWA raster icons from the Simgeraplayer 1.2 artwork.
+          import base64, io, os
+          from PIL import Image
+          encoded = (Path(os.environ["GITHUB_WORKSPACE"]) / "simgeraplayer-1.2-icon.webp.b64").read_text(encoding="utf-8").strip()
+          artwork = Image.open(io.BytesIO(base64.b64decode(encoded))).convert("RGB")
+          artwork.resize((192, 192), Image.Resampling.LANCZOS).save(root / "public/icons/icon-192.png", format="PNG", optimize=True)
+          icon512 = artwork.resize((512, 512), Image.Resampling.LANCZOS)
+          icon512.save(root / "public/icons/icon-512.png", format="PNG", optimize=True)
+          # The note remains inside the maskable safe zone, so this version is suitable for adaptive crops.
+          icon512.save(root / "public/icons/maskable-512.png", format="PNG", optimize=True)
 
           # A small base-path-aware worker. The app shell is available offline
           # after the first successful visit; other content remains network-first.
           worker = root / "public/sw.js"
           if worker.exists():
               worker.write_text('''const ROOT = "/Simgeraplayer/";
-          const CACHE = "simgeraplayer-pages-v1";
+          const CACHE = "simgeraplayer-pages-v2";
           self.addEventListener("install", event => {
             event.waitUntil(caches.open(CACHE).then(cache => cache.add(ROOT)));
             self.skipWaiting();
