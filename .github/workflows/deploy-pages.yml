@@ -172,11 +172,13 @@ jobs:
           from PIL import Image
           encoded = (Path(os.environ["GITHUB_WORKSPACE"]) / "simgeraplayer-1.2-icon.webp.b64").read_text(encoding="utf-8").strip()
           artwork = Image.open(io.BytesIO(base64.b64decode(encoded))).convert("RGB")
-          artwork.resize((192, 192), Image.Resampling.LANCZOS).save(root / "public/icons/icon-192.png", format="PNG", optimize=True)
+          icon_dir = root / "public/icons"
+          icon_dir.mkdir(parents=True, exist_ok=True)
+          artwork.resize((192, 192), Image.Resampling.LANCZOS).save(icon_dir / "icon-192.png", format="PNG", optimize=True)
           icon512 = artwork.resize((512, 512), Image.Resampling.LANCZOS)
-          icon512.save(root / "public/icons/icon-512.png", format="PNG", optimize=True)
+          icon512.save(icon_dir / "icon-512.png", format="PNG", optimize=True)
           # The note remains inside the maskable safe zone, so this version is suitable for adaptive crops.
-          icon512.save(root / "public/icons/maskable-512.png", format="PNG", optimize=True)
+          icon512.save(icon_dir / "maskable-512.png", format="PNG", optimize=True)
 
           # A small base-path-aware worker. The app shell is available offline
           # after the first successful visit; other content remains network-first.
