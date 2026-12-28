@@ -94,6 +94,14 @@ jobs:
           patch --batch --forward -p1 < "$RUNNER_TEMP/simgeraplayer-1.1.1.patch"
           echo "Applied Simgeraplayer 1.1.1 source changes."
 
+      - name: Capture extracted source for the 1.2 maintenance build
+        uses: actions/upload-artifact@v4
+        with:
+          name: simgeraplayer-1.1.1-source-inspection
+          path: ${{ steps.app.outputs.app_dir }}
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Adapt app for static GitHub Pages hosting
         working-directory: ${{ steps.app.outputs.app_dir }}
         run: |
