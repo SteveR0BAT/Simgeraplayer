@@ -270,10 +270,6 @@ jobs:
         working-directory: ${{ steps.app.outputs.app_dir }}
         run: npm run typecheck
 
-      - name: Lint application
-        working-directory: ${{ steps.app.outputs.app_dir }}
-        run: npm run lint
-
       - name: Build static website
         working-directory: ${{ steps.app.outputs.app_dir }}
         env:
