@@ -142,12 +142,13 @@ jobs:
           patch --batch --forward -p1 < "$RUNNER_TEMP/simgeraplayer-1.2.5.patch"
           echo "Applied Simgeraplayer 1.2.5 playlist deletion and startup improvements."
 
-      - name: Temporary snapshot of the 1.2.5 source for review fixes
-        uses: actions/upload-artifact@v4
-        with:
-          name: simgeraplayer-1.2.5-source
-          path: ${{ steps.app.outputs.app_dir }}
-          retention-days: 2
+      - name: Apply Simgeraplayer 1.2.6 final 1.2.x polish
+        working-directory: ${{ steps.app.outputs.app_dir }}
+        run: |
+          set -euo pipefail
+          base64 --decode "$GITHUB_WORKSPACE/simgeraplayer-1.2.6.patch.gz.b64" | gzip --decompress > "$RUNNER_TEMP/simgeraplayer-1.2.6.patch"
+          patch --batch --forward -p1 < "$RUNNER_TEMP/simgeraplayer-1.2.6.patch"
+          echo "Applied Simgeraplayer 1.2.6 review fixes and Georgian font."
 
       - name: Install image conversion dependency
         run: python -m pip install --quiet Pillow
@@ -265,6 +266,14 @@ jobs:
         working-directory: ${{ steps.app.outputs.app_dir }}
         run: npm install
 
+      - name: Type-check application
+        working-directory: ${{ steps.app.outputs.app_dir }}
+        run: npm run typecheck
+
+      - name: Lint application
+        working-directory: ${{ steps.app.outputs.app_dir }}
+        run: npm run lint
+
       - name: Build static website
         working-directory: ${{ steps.app.outputs.app_dir }}
         env:
@@ -298,6 +307,7 @@ jobs:
 
           link_re = re.compile(r'<link\b[^>]*>', re.I)
           head_re = re.compile(r'<head\b[^>]*>.*?</head>', re.I | re.S)
+          asset_rels = {"manifest", "icon", "shortcut icon", "apple-touch-icon"}
 
           def dedupe_head(match):
               seen = set()
@@ -309,9 +319,18 @@ jobs:
                   if not rel or not href:
                       return tag
                   rel_value = " ".join(sorted(rel.group(1).lower().split()))
-                  if rel_value not in {"manifest", "icon", "shortcut icon", "apple-touch-icon"}:
+                  if rel_value not in asset_rels:
                       return tag
-                  key = (rel_value, href.group(1), sizes.group(1).lower() if sizes else "")
+
+                  raw_href = href.group(1)
+                  canonical_path = raw_href
+                  if raw_href.startswith(base + "/"):
+                      canonical_path = raw_href[len(base):]
+                  elif raw_href.startswith("/") and not raw_href.startswith("//"):
+                      canonical_path = raw_href
+                      tag = tag[:href.start(1)] + base + raw_href + tag[href.end(1):]
+
+                  key = (rel_value, canonical_path, sizes.group(1).lower() if sizes else "")
                   if key in seen:
                       return ""
                   seen.add(key)
@@ -328,8 +347,25 @@ jobs:
           page = (root / "index.html").read_text(encoding="utf-8")
           if 'href="/Simgeraplayer/manifest.webmanifest"' not in page:
               raise SystemExit("The app HTML does not reference the project-scoped web manifest.")
-          if 'src="/icons/icon-192.png"' in page or 'href="/icons/icon-192.png"' in page:
-              raise SystemExit("A root-relative icon path remains in the exported app HTML.")
+
+          seen_assets = set()
+          for tag in link_re.findall(page):
+              rel = re.search(r'\brel=["\']([^"\']+)["\']', tag, re.I)
+              href = re.search(r'\bhref=["\']([^"\']+)["\']', tag, re.I)
+              sizes = re.search(r'\bsizes=["\']([^"\']+)["\']', tag, re.I)
+              if not rel or not href:
+                  continue
+              rel_value = " ".join(sorted(rel.group(1).lower().split()))
+              asset_href = href.group(1)
+              if rel_value not in asset_rels:
+                  continue
+              if asset_href.startswith("/") and not asset_href.startswith(base + "/"):
+                  raise SystemExit(f"Root-relative PWA asset link remains: {tag}")
+              canonical = asset_href[len(base):] if asset_href.startswith(base + "/") else asset_href
+              key = (rel_value, canonical, sizes.group(1).lower() if sizes else "")
+              if key in seen_assets:
+                  raise SystemExit(f"Duplicate PWA head link remains: {tag}")
+              seen_assets.add(key)
           PY
 
           mkdir -p "$GITHUB_WORKSPACE/_site"
