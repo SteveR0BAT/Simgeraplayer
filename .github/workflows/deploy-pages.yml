@@ -292,6 +292,7 @@ jobs:
           import re
 
           root = Path("out")
+          base = "/Simgeraplayer"
           replacements = {
               'href="/manifest.webmanifest"': 'href="/Simgeraplayer/manifest.webmanifest"',
               'href="/icons/icon-192.png"': 'href="/Simgeraplayer/icons/icon-192.png"',
