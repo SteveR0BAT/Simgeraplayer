@@ -126,12 +126,13 @@ jobs:
           patch --batch --forward -p1 < "$RUNNER_TEMP/simgeraplayer-1.2.3.patch"
           echo "Applied Simgeraplayer 1.2.3 compact share format and Settings source link."
 
-      - name: Upload editable 1.2.3 source snapshot for inspection
-        uses: actions/upload-artifact@v4
-        with:
-          name: simgeraplayer-source-inspection
-          path: ${{ steps.app.outputs.app_dir }}
-          retention-days: 2
+      - name: Apply Simgeraplayer 1.2.4 shared-link import update
+        working-directory: ${{ steps.app.outputs.app_dir }}
+        run: |
+          set -euo pipefail
+          base64 --decode "$GITHUB_WORKSPACE/simgeraplayer-1.2.4.patch.gz.b64" | gzip --decompress > "$RUNNER_TEMP/simgeraplayer-1.2.4.patch"
+          patch --batch --forward -p1 < "$RUNNER_TEMP/simgeraplayer-1.2.4.patch"
+          echo "Applied Simgeraplayer 1.2.4 shared-link import improvements."
 
       - name: Install image conversion dependency
         run: python -m pip install --quiet Pillow
