@@ -62,6 +62,13 @@ jobs:
                   print(item.relative_to(app_dir))
           PY
 
+      - name: Upload editable source snapshot for inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: simgeraplayer-source-inspection
+          path: ${{ steps.app.outputs.app_dir }}
+          retention-days: 2
+
       - name: Apply and validate Simgeraplayer 1.1 source updates
         working-directory: ${{ steps.app.outputs.app_dir }}
         run: |
